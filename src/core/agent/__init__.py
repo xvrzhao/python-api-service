@@ -46,11 +46,13 @@ class AgentProvider:
 
         mcp_tools = await self._init_mcp_tools()
 
+        local_tools = [
+            weather_tools.get_weather,
+        ]
+
         self.agent = create_agent(
             model=self.model,
-            tools=mcp_tools + [
-                weather_tools.get_weather,
-            ], 
+            tools=mcp_tools+local_tools, 
             middleware=[
                 # test_middlewares.before_model_hook,
                 # test_middlewares.after_model_hook,
@@ -73,16 +75,14 @@ class AgentProvider:
     async def _init_mcp_tools():
         logger.info("init mcp tools: start...")
         client = MultiServerMCPClient({
-            "bookstore": {
-                "transport": "stdio",
-                "command": "python",
-                "args": ["src/mcp_srv.py"]
-            }
+            # "bookstore": {
+            #     "transport": "http",
+            #     "url": "http://localhost:8888/mcp",
+            # }
         })
 
         tools = await client.get_tools()
-
-        logger.info("init mcp tools: complete, tools: %s", tools)
+        logger.info("init mcp tools: complete, tools: %s", [f"{tool.name}({tool.description})" for tool in tools])
         return tools
 
     async def shutdown(self):
