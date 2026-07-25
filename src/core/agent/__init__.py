@@ -7,6 +7,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Checkpointer
+from langchain_mcp_adapters.client import MultiServerMCPClient
 from psycopg_pool import AsyncConnectionPool
 
 from src.core.config import settings
@@ -43,9 +44,11 @@ class AgentProvider:
 
         logger.info("agent init: postgres checkpointer steup complete")
 
+        mcp_tools = await self._init_mcp_tools()
+
         self.agent = create_agent(
             model=self.model,
-            tools=[
+            tools=mcp_tools + [
                 weather_tools.get_weather,
             ], 
             middleware=[
@@ -65,6 +68,22 @@ class AgentProvider:
             ],
             checkpointer=self.checkpointer,
         )
+    
+    @staticmethod
+    async def _init_mcp_tools():
+        logger.info("init mcp tools: start...")
+        client = MultiServerMCPClient({
+            "bookstore": {
+                "transport": "stdio",
+                "command": "python",
+                "args": ["src/mcp_srv.py"]
+            }
+        })
+
+        tools = await client.get_tools()
+
+        logger.info("init mcp tools: complete, tools: %s", tools)
+        return tools
 
     async def shutdown(self):
         if self.pool is not None:
