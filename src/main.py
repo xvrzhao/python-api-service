@@ -12,6 +12,7 @@ from src.core.agent import agent_provider
 from src.core.redis import redis_provider
 from src.core.db import db_provider
 from src.domains import router
+from src.domains.skills.agent import load_skill, skills_prompt_middleware
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -21,7 +22,10 @@ logger.info("application environment variables: %s", settings.model_dump_json())
 async def lifespan(app: FastAPI):
     db_provider.init(settings.postgres_async_uri)
     redis_provider.init()
-    await agent_provider.init()
+    await agent_provider.init(
+        extra_tools=[load_skill],
+        extra_middleware=[skills_prompt_middleware],
+    )
     yield
     await agent_provider.shutdown()
     await redis_provider.shutdown()

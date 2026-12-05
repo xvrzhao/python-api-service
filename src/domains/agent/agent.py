@@ -1,7 +1,7 @@
 from logging import getLogger
 from typing import AsyncIterator, Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from langchain.messages import HumanMessage
 from langgraph.types import Interrupt, Command
@@ -9,16 +9,48 @@ from langgraph.types import Interrupt, Command
 from .schemas import ChatRequest, ResumeRequest
 from src.utils.sse import sse_event
 from src.core.agent import agent_provider
+from src.core.agent.context import AgentContext
 from src.domains.auth.dependencies import require_auth
 
 logger = getLogger(__name__)
 
 router = APIRouter(prefix="/agent")
 
-async def _agent_event_stream(input: Any, config: dict) -> AsyncIterator[str]:
+_TOOL_OUTPUT_PREVIEW_CHARS = 2_000
+
+
+def _agent_context(payload: dict) -> AgentContext:
+    user_id = payload.get("user_id")
+    if not isinstance(user_id, int):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token payload",
+        )
+    return AgentContext(user_id=user_id)
+
+
+def _preview_tool_output(output: Any) -> tuple[str, int]:
+    text = getattr(output, "content", output)
+    if isinstance(text, list):
+        text = "\n".join(
+            block.get("text", "")
+            for block in text
+            if isinstance(block, dict)
+        )
+    text = text if isinstance(text, str) else str(text)
+    if len(text) <= _TOOL_OUTPUT_PREVIEW_CHARS:
+        return text, len(text)
+    return text[:_TOOL_OUTPUT_PREVIEW_CHARS] + "\n…[truncated]", len(text)
+
+
+async def _agent_event_stream(
+    input: Any, config: dict, context: AgentContext
+) -> AsyncIterator[str]:
     """公共的事件流处理逻辑, chat 和 resume 都会用到"""
     try:
-        events = agent_provider.agent.astream_events(input, config=config, version="v2")
+        events = agent_provider.agent.astream_events(
+            input, config=config, context=context, version="v2"
+        )
         async for event in events:
             kind = event["event"]
             node = event.get("metadata", {}).get("langgraph_node", "")
@@ -39,7 +71,12 @@ async def _agent_event_stream(input: Any, config: dict) -> AsyncIterator[str]:
 
             # --- 场景 3：工具调用结束 ---
             elif kind == "on_tool_end":
-                yield sse_event("tool_end", {"name": event["name"], "output": str(event["data"].get("output"))})
+                preview, total = _preview_tool_output(event["data"].get("output"))
+                data = {"name": event["name"], "output": preview}
+                if total > len(preview):
+                    data["truncated"] = True
+                    data["output_length"] = total
+                yield sse_event("tool_end", data)
         
         # agent 执行完毕，判断是否有中断任务需要前端处理
         state = await agent_provider.agent.aget_state(config=config)
@@ -67,9 +104,10 @@ def _classify_interrupt(value: dict) -> dict:
 async def chat_stream(req: ChatRequest, payload: dict = Depends(require_auth)):
     config = {"configurable": {"thread_id": req.thread_id}}
     input = {"messages": [HumanMessage(content=req.message)]}
+    context = _agent_context(payload)
 
     return StreamingResponse(
-        _agent_event_stream(input, config),
+        _agent_event_stream(input, config, context),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform", # 防止反向代理（如 nginx）缓冲响应，导致前端收不到实时数据
@@ -83,9 +121,10 @@ async def chat_stream(req: ChatRequest, payload: dict = Depends(require_auth)):
 async def chat_resume(req: ResumeRequest, payload: dict = Depends(require_auth)):
     config = {"configurable": {"thread_id": req.thread_id}}
     input = Command(resume=req.resume_value)
+    context = _agent_context(payload)
 
     return StreamingResponse(
-        _agent_event_stream(input, config),
+        _agent_event_stream(input, config, context),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache, no-transform",

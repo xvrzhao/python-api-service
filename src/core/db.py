@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from logging import getLogger
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,6 +29,18 @@ class DatabaseProvider:
 
     async def get_db_session(self):
         """FastAPI Dependency"""
+        async with self._session_factory() as session:
+            yield session
+
+    @asynccontextmanager
+    async def session_scope(self) -> AsyncIterator[AsyncSession]:
+        """供无法使用 FastAPI DI 的代码（agent tool / middleware）使用。
+
+        不自动 commit；未提交的改动在 session 关闭时回滚。
+        每次工具/模型调用创建一个，不要跨并发任务共享。
+        """
+        if self._session_factory is None:
+            raise RuntimeError("DatabaseProvider.init() has not been called")
         async with self._session_factory() as session:
             yield session
 

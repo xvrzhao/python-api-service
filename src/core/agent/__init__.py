@@ -1,15 +1,22 @@
+from collections.abc import Sequence
 from logging import getLogger
 
 from langchain_deepseek import ChatDeepSeek
 from langchain.agents import create_agent
-from langchain.agents.middleware import SummarizationMiddleware, HumanInTheLoopMiddleware
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    HumanInTheLoopMiddleware,
+    SummarizationMiddleware,
+)
 from langchain_core.language_models import BaseChatModel
+from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Checkpointer
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from psycopg_pool import AsyncConnectionPool
 
+from src.core.agent.context import AgentContext
 from src.core.config import settings
 import src.core.agent.tools.weather as weather_tools
 import src.core.agent.middlewares.test as test_middlewares
@@ -25,7 +32,12 @@ class AgentProvider:
         self.checkpointer: Checkpointer | None = None
         self.agent: CompiledStateGraph | None = None
 
-    async def init(self):
+    async def init(
+        self,
+        *,
+        extra_tools: Sequence[BaseTool] = (),
+        extra_middleware: Sequence[AgentMiddleware] = (),
+    ):
         self.model = ChatDeepSeek(
             api_key=settings.LLM_API_KEY, 
             model=settings.LLM_MODEL,
@@ -48,6 +60,7 @@ class AgentProvider:
 
         local_tools = [
             weather_tools.get_weather,
+            *extra_tools,
         ]
 
         self.agent = create_agent(
@@ -57,6 +70,7 @@ class AgentProvider:
                 # test_middlewares.before_model_hook,
                 # test_middlewares.after_model_hook,
                 # test_middlewares.after_agent_hook,
+                *extra_middleware,
                 SummarizationMiddleware(
                     model=self.model,
                     trigger=("tokens", settings.LLM_CTX_WIN * settings.LLM_CTX_WIN_THRESHOLD),
@@ -68,6 +82,7 @@ class AgentProvider:
                     }
                 )
             ],
+            context_schema=AgentContext,
             checkpointer=self.checkpointer,
         )
     
