@@ -12,5 +12,9 @@ redis>=8.0.1
 sqlalchemy[asyncio]>=2.0
 pyjwt>=2.0
 bcrypt>=4.0
-fastmcp>=3.4.4
-langchain-mcp-adapters>=0.3.0
+# mcp 2.x removed mcp.shared.context.RequestContext, which
+# langchain-mcp-adapters 0.3.2 still imports. Keep mcp on 1.x until the
+# adapter supports mcp 2.x. fastmcp 4.x requires mcp>=2.3, so stay on 3.x.
+fastmcp>=3.4.4,<4
+mcp>=1.24,<2
+langchain-mcp-adapters>=0.3.2
